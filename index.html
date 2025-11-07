@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Frog Adventure Game</title>
+  <style>
+    body { margin: 0; background: #cdeac0; }
+    canvas { display: block; margin: 0 auto; background: #7bc47f; }
+    #info { text-align: center; font-family: sans-serif; margin-top:8px; }
+    #btnRestart { margin-top:10px;}
+  </style>
+</head>
+<body>
+  <div id="info">
+    <b>Frog Adventure</b> <br />
+    WASD/↑↓←→ = Gerak/Lompat &emsp;|&emsp; Sundul kotak untuk poin & bunuh musuh dari atas!<br/>
+    <span id="level">Level: 1</span> | <span id="score">Score: 0</span>
+  </div>
+  <canvas id="game" width="800" height="400"></canvas>
+  <div style="text-align:center;">
+    <button id="btnRestart" style="display:none;">Restart</button>
+  </div>
+  <script>
+// ------ SHARED CONSTS -----
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const levelInfo = document.getElementById('level');
+const scoreInfo = document.getElementById('score');
+const btnRestart = document.getElementById('btnRestart');
+const GRAVITY = 0.5, JUMP_POWER = -15, MOVE_SPEED = 5;
+const BLOCK_SIZE = 40;
+const FLOOR_HEIGHT = 50;
+
+let level = 1, score = 0, running = true;
+
+// ------- KODOK PLAYER -------
+const frog = {
+  x: 60, y: 0, w: 36, h: 36,
+  vx: 0, vy: 0,
+  onGround: false,
+  reset() {
+    this.x = 60; this.y = 220; this.vx = 0; this.vy = 0;
+  },
+  draw() {
+    ctx.save();
+    ctx.fillStyle = '#44a03d';
+    ctx.beginPath();
+    ctx.ellipse(this.x+18,this.y+18,18,18,0,0,Math.PI*2);
+    ctx.fill();
+    // Eyes
+    ctx.fillStyle='#fff';
+    ctx.beginPath(); ctx.ellipse(this.x+11,this.y+13,4,4,0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(this.x+25,this.y+13,4,4,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#222';
+    ctx.beginPath(); ctx.ellipse(this.x+12,this.y+13,2,2,0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(this.x+26,this.y+13,2,2,0,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+};
+
+// ------- PLATFORM, BLOCK & ENEMY LEVEL GENERATOR -------
+function makeLevel(lvl) {
+  // Platform dasar
+  let plats = [{x:0, y:canvas.height-FLOOR_HEIGHT, w:canvas.width, h:FLOOR_HEIGHT}];
+  for(let i=0;i<Math.min(3+lvl,8);i++){
+    let px = Math.random()*680 + 60;
+    let py = 320-(i*30)-Math.random()*60;
+    plats.push({x:px, y:py, w:120, h:20});
+  }
+  // Block point
+  let blocks = [];
+  for(let i=0;i<2+lvl;i++){
+    let plat = plats[Math.floor(Math.random()*plats.length)];
+    let bx = plat.x+Math.random()*(plat.w-BLOCK_SIZE);
+    let by = plat.y-BLOCK_SIZE-4;
+    blocks.push({x:bx, y:by, used:false});
+  }
+  // Musuh
+  let enemies = [];
+  for(let i=0;i<Math.min(1+lvl,5);i++){
+    let plat = plats[1+Math.floor(Math.random()*(plats.length-1))];
+    let ex = plat.x+60; // musuh di tengah platform
+    let dir = Math.random()<0.5 ? 1 : -1;
+    enemies.push({x:ex, y:plat.y-36, w:34, h:34, vx:dir*1.5, plat, alive:true});
+  }
+  return {plats, blocks, enemies};
+}
+
+let {plats,blocks,enemies} = makeLevel(level);
+
+// ------ CONTROL -----
+let key = {};
+window.addEventListener('keydown',e=>key[e.code]=true);
+window.addEventListener('keyup',e=>key[e.code]=false);
+
+// ------ UTIL -----
+function rectsCollide(a, b) {
+  return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
+}
+
+// ------ GAME LOOP -------
+function update(){
+  if(!running) return;
+
+  // Gerak Frog
+  if(key['KeyA']||key['ArrowLeft'])  frog.vx = -MOVE_SPEED;
+  else if(key['KeyD']||key['ArrowRight']) frog.vx = MOVE_SPEED;
+  else frog.vx = 0;
+
+  // Jump
+  if((key['Space']||key['KeyW']||key['ArrowUp']) && frog.onGround){
+    frog.vy = JUMP_POWER;
+    frog.onGround = false;
+  }
+
+  // Physics kodok
+  frog.vy += GRAVITY;
+  frog.x += frog.vx;
+  frog.y += frog.vy;
+  // Batas layar
+  if(frog.x<0) frog.x=0;
+  if(frog.x>canvas.width-frog.w)frog.x=canvas.width-frog.w;
+
+  // Collide platform
+  frog.onGround = false;
+  for(let p of plats){
+    // dari atas
+    if(frog.y + frog.h > p.y && frog.y + frog.h < p.y + 24 &&
+      frog.x + frog.w > p.x && frog.x < p.x + p.w && frog.vy > 0){
+      frog.y = p.y - frog.h;
+      frog.vy = 0; frog.onGround = true;
+    }
+    // dari bawah
+    if(frog.y < p.y + p.h && frog.y > p.y &&
+      frog.x + frog.w > p.x && frog.x < p.x + p.w && frog.vy < 0){
+      frog.y = p.y + p.h;
+      frog.vy = 1.2;
+    }
+  }
+  // Blocks (kotak point)
+  for(let b of blocks){
+    if(!b.used && frog.vy<0 &&
+      frog.y < b.y + BLOCK_SIZE && frog.y > b.y && 
+      frog.x + frog.w > b.x && frog.x < b.x + BLOCK_SIZE){
+        b.used = true; score += 10*level;
+        frog.vy = 1.5;
+      }
+  }
+
+  // Musuh
+  for(let e of enemies){
+    if(!e.alive) continue;
+    // Gerak bolak-balik di platform (bouncing on edge)
+    e.x += e.vx;
+    // Batas platform
+    if(e.x < e.plat.x) { e.x = e.plat.x; e.vx *= -1;}
+    if(e.x+e.w > e.plat.x+e.plat.w) {e.x=e.plat.x+e.plat.w-e.w;e.vx*=-1;}
+    // Cek tabrakan dgn kodok
+    if(rectsCollide(frog, e)){
+      // Kodok jatuh dari atas? (bunuh musuh)
+      if(frog.vy > 0 && frog.y+frog.h-8 < e.y+8){
+        e.alive = false; score += 50*level;
+        frog.vy = JUMP_POWER*0.7; // pantul
+      } else {
+        running = false;
+        btnRestart.style.display = 'inline-block';
+      }
+    }
+  }
+
+  // Jatuh ke bawah = gagal
+  if(frog.y > canvas.height){
+    running = false;
+    btnRestart.style.display = 'inline-block';
+  }
+  // Semua block diambil dan tidak ada musuh hidup => naik level
+  if(blocks.every(b=>b.used) && enemies.every(e=>!e.alive)){
+    level += 1;
+    levelInfo.textContent="Level: "+level;
+    scoreInfo.textContent="Score: "+score;
+    let data = makeLevel(level);
+    plats = data.plats; blocks = data.blocks; enemies = data.enemies;
+    frog.reset();
+  }
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // Platform
+  for(let p of plats){
+    ctx.fillStyle="#48391b";
+    ctx.fillRect(p.x,p.y,p.w,p.h);
+  }
+  // Block Box
+  for(let b of blocks){
+    if(!b.used){
+      ctx.fillStyle='#ffec91';
+      ctx.strokeStyle='#b59839';
+      ctx.lineWidth=3;
+      ctx.fillRect(b.x,b.y,BLOCK_SIZE,BLOCK_SIZE);
+      ctx.strokeRect(b.x,b.y,BLOCK_SIZE,BLOCK_SIZE);
+      ctx.fillStyle='#b59839';ctx.font="28px Arial";ctx.textAlign='center';
+      ctx.fillText("?",b.x+BLOCK_SIZE/2,b.y+BLOCK_SIZE*0.7);
+    }
+  }
+  // MUSUH
+  for(let e of enemies){
+    if(e.alive){
+      ctx.fillStyle="#c93030";
+      ctx.beginPath();
+      ctx.ellipse(e.x+e.w/2,e.y+e.h*0.8,e.w/2,10,0,0,Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle='#fff';
+      ctx.beginPath();ctx.ellipse(e.x+12,e.y+15,4,4,0,0,Math.PI*2);ctx.fill();
+      ctx.beginPath();ctx.ellipse(e.x+22,e.y+15,4,4,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#200';
+      ctx.beginPath();ctx.ellipse(e.x+12,e.y+15,1.8,1.8,0,0,Math.PI*2);ctx.fill();
+      ctx.beginPath();ctx.ellipse(e.x+22,e.y+15,1.8,1.8,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle="#b56e44";
+      ctx.fillRect(e.x+7,e.y+27,8,3);
+      ctx.fillRect(e.x+19,e.y+27,8,3);
+    }
+  }
+  // FROG
+  frog.draw();
+  // HUD
+  ctx.fillStyle='white';ctx.font="18px Arial";ctx.fillText('Level: '+level+"   Score: "+score,10,24);
+  if(!running){
+    ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(0,90,canvas.width,80);
+    ctx.fillStyle='#fff';
+    ctx.font="36px Arial";ctx.textAlign='center';
+    ctx.fillText("GAME OVER",canvas.width/2,140);
+    ctx.font="20px Arial";
+    ctx.fillText("Score: "+score,canvas.width/2,170);
+  }
+}
+
+function loop(){
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+btnRestart.onclick = function(){
+  level=1;score=0;running=true;
+  let data = makeLevel(level);
+  plats = data.plats; blocks = data.blocks; enemies = data.enemies;
+  frog.reset();
+  btnRestart.style.display = 'none';
+  levelInfo.textContent="Level: "+level;
+  scoreInfo.textContent="Score: "+score;
+}
+frog.reset();
+loop();
+  </script>
+</body>
+</html>
